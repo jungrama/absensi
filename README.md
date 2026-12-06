@@ -1,36 +1,25 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Absensi
 
-## Getting Started
+Aplikasi absensi sederhana (Next.js 16 + shadcn/ui): foto selfie + lokasi GPS dengan stempel peta OpenStreetMap ala MapCamera.
 
-First, run the development server:
+## Menjalankan
 
 ```bash
+npm install
+cp .env.example .env.local   # ganti ADMIN_PASSWORD
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+- Halaman user: `http://localhost:3000`
+- Halaman admin: `http://localhost:3000/admin` (password dari `ADMIN_PASSWORD`, default `admin123`)
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+> Kamera & GPS hanya jalan di **HTTPS** atau `localhost`. Untuk coba di HP, pakai HTTPS
+> (mis. `npx next dev --experimental-https` atau tunnel seperti ngrok/cloudflared).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Cara kerja
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Nama + ID user disimpan di `localStorage` perangkat, dan didaftarkan ke server.
+- Saat absen: kamera live + GPS, alamat dari Nominatim, peta dari tile OSM (keduanya lewat proxy `/api/geocode` dan `/api/tile`).
+  Foto disimpan dengan stempel: peta mini, nama, jenis (masuk/pulang), alamat, koordinat, waktu.
+- Data tersimpan di `data/db.json`, foto di `data/photos/` (folder `data/` di-gitignore).
+  Ini cocok untuk server dengan disk persisten (VPS/Docker); **tidak** untuk serverless seperti Vercel.
