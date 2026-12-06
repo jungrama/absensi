@@ -1,19 +1,15 @@
-import { promises as fs } from "fs"
-import path from "path"
 import { randomUUID } from "crypto"
-import { PHOTO_DIR, readDB, updateDB } from "@/lib/db"
-import type { Attendance, AttendanceType } from "@/lib/types"
+import { getUser, insertAttendance, listAttendance } from "@/lib/db"
+import { savePhoto } from "@/lib/storage"
+import type { AttendanceType } from "@/lib/types"
 
-const MAX_PHOTO = 5 * 1024 * 1024
+// Batas body request Vercel ~4.5 MB
+const MAX_PHOTO = 4 * 1024 * 1024
 
 export async function GET(req: Request) {
   const userId = new URL(req.url).searchParams.get("userId")
   if (!userId) return Response.json({ error: "userId wajib" }, { status: 400 })
-  const db = await readDB()
-  const items = db.attendance
-    .filter((a) => a.userId === userId)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  return Response.json({ items })
+  return Response.json({ items: await listAttendance(userId) })
 }
 
 export async function POST(req: Request) {
@@ -40,28 +36,13 @@ export async function POST(req: Request) {
     return Response.json({ error: "Data absensi tidak valid" }, { status: 400 })
   }
 
-  const db = await readDB()
-  const user = db.users.find((u) => u.id === userId)
+  const user = await getUser(userId)
   if (!user) return Response.json({ error: "User tidak ditemukan" }, { status: 404 })
 
   const id = randomUUID()
   const fileName = `${id}.jpg`
-  await fs.writeFile(path.join(PHOTO_DIR, fileName), Buffer.from(await photo.arrayBuffer()))
+  await savePhoto(fileName, Buffer.from(await photo.arrayBuffer()))
 
-  const item: Attendance = {
-    id,
-    userId,
-    userName: user.name,
-    type,
-    lat,
-    lng,
-    accuracy,
-    address,
-    photo: fileName,
-    createdAt: new Date().toISOString(),
-  }
-  await updateDB((d) => {
-    d.attendance.push(item)
-  })
+  const item = await insertAttendance({ id, userId, type, lat, lng, accuracy, address, photo: fileName })
   return Response.json({ item })
 }
