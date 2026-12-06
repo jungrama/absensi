@@ -91,6 +91,9 @@ export async function exportRecapExcel(recap: Recap, opts: { title: string; star
           border,
           ...(style.fill ? { fill: fill(style.fill) } : {}),
         })
+      } else if (!cell.in && !cell.out) {
+        ws.mergeCells(excelRow, col, excelRow, col + 1)
+        Object.assign(first, { value: cell.shift ?? "Hadir", alignment: center, border })
       } else {
         Object.assign(first, { value: cell.in ?? "", alignment: center, border })
         Object.assign(ws.getCell(excelRow, col + 1), { value: cell.out ?? "", alignment: center, border })

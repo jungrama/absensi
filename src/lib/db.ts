@@ -8,8 +8,12 @@ import type {
   LeaveStatus,
   LeaveType,
   RecapOverride,
+  ScheduleRemark,
+  ShiftCode,
+  ShiftDef,
   User,
 } from "./types"
+import { DEFAULT_SHIFTS } from "./shifts"
 
 declare global {
   var __absensiSql: postgres.Sql | undefined
@@ -74,6 +78,22 @@ async function db() {
         updated_at timestamptz not null default now(),
         primary key (user_id, date)
       )`
+    await sql`alter table users add column if not exists department text not null default ''`
+    await sql`alter table users add column if not exists has_shift boolean not null default false`
+    await sql`alter table recap_overrides add column if not exists shift text`
+    await sql`
+      create table if not exists app_settings (
+        key text primary key,
+        value jsonb not null,
+        updated_at timestamptz not null default now()
+      )`
+    await sql`
+      create table if not exists schedule_remarks (
+        user_id text not null references users(id) on delete cascade,
+        month text not null,
+        remark text not null default '',
+        primary key (user_id, month)
+      )`
   })().catch((e) => {
     globalThis.__absensiSchema = undefined
     throw e
@@ -82,7 +102,7 @@ async function db() {
   return sql
 }
 
-type UserRow = { id: string; name: string; created_at: Date }
+type UserRow = { id: string; name: string; created_at: Date; department: string; has_shift: boolean }
 type AttendanceRow = {
   id: string
   user_id: string
@@ -96,7 +116,13 @@ type AttendanceRow = {
   created_at: Date
 }
 
-const toUser = (r: UserRow): User => ({ id: r.id, name: r.name, createdAt: r.created_at.toISOString() })
+const toUser = (r: UserRow): User => ({
+  id: r.id,
+  name: r.name,
+  createdAt: r.created_at.toISOString(),
+  department: r.department,
+  hasShift: r.has_shift,
+})
 const toAttendance = (r: AttendanceRow): Attendance => ({
   id: r.id,
   userId: r.user_id,
@@ -115,13 +141,13 @@ export async function upsertUser(id: string, name: string) {
   const [row] = await sql<UserRow[]>`
     insert into users (id, name) values (${id}, ${name})
     on conflict (id) do update set name = excluded.name
-    returning id, name, created_at`
+    returning id, name, created_at, department, has_shift`
   return toUser(row)
 }
 
 export async function getUser(id: string) {
   const sql = await db()
-  const [row] = await sql<UserRow[]>`select id, name, created_at from users where id = ${id}`
+  const [row] = await sql<UserRow[]>`select id, name, created_at, department, has_shift from users where id = ${id}`
   return row ? toUser(row) : null
 }
 
@@ -150,7 +176,8 @@ export async function insertAttendance(a: Omit<Attendance, "userName" | "created
 export async function listUsersWithStats() {
   const sql = await db()
   const rows = await sql<(UserRow & { total: number; last_at: Date | null })[]>`
-    select u.id, u.name, u.created_at, count(a.id)::int as total, max(a.created_at) as last_at
+    select u.id, u.name, u.created_at, u.department, u.has_shift,
+           count(a.id)::int as total, max(a.created_at) as last_at
     from users u left join attendance a on a.user_id = u.id
     group by u.id
     order by u.created_at`
@@ -254,6 +281,7 @@ type OverrideRow = {
   status: DayStatus
   check_in: string | null
   check_out: string | null
+  shift: ShiftCode | null
   note: string
   updated_at: Date
 }
@@ -261,7 +289,7 @@ type OverrideRow = {
 export async function listOverrides() {
   const sql = await db()
   const rows = await sql<OverrideRow[]>`
-    select user_id, date::text as date, status, check_in, check_out, note, updated_at from recap_overrides`
+    select user_id, date::text as date, status, check_in, check_out, shift, note, updated_at from recap_overrides`
   return rows.map(
     (r): RecapOverride => ({
       userId: r.user_id,
@@ -269,6 +297,7 @@ export async function listOverrides() {
       status: r.status,
       checkIn: r.check_in,
       checkOut: r.check_out,
+      shift: r.shift,
       note: r.note,
       updatedAt: r.updated_at.toISOString(),
     })
@@ -278,14 +307,54 @@ export async function listOverrides() {
 export async function upsertOverride(o: Omit<RecapOverride, "updatedAt">) {
   const sql = await db()
   await sql`
-    insert into recap_overrides (user_id, date, status, check_in, check_out, note)
-    values (${o.userId}, ${o.date}, ${o.status}, ${o.checkIn}, ${o.checkOut}, ${o.note})
+    insert into recap_overrides (user_id, date, status, check_in, check_out, shift, note)
+    values (${o.userId}, ${o.date}, ${o.status}, ${o.checkIn}, ${o.checkOut}, ${o.shift}, ${o.note})
     on conflict (user_id, date) do update set
       status = excluded.status, check_in = excluded.check_in, check_out = excluded.check_out,
-      note = excluded.note, updated_at = now()`
+      shift = excluded.shift, note = excluded.note, updated_at = now()`
 }
 
 export async function deleteOverride(userId: string, date: string) {
   const sql = await db()
   await sql`delete from recap_overrides where user_id = ${userId} and date = ${date}`
+}
+
+// ---------- Pengaturan user, shift, remark jadwal ----------
+
+export async function updateUserSettings(id: string, data: { name: string; department: string; hasShift: boolean }) {
+  const sql = await db()
+  const [row] = await sql<UserRow[]>`
+    update users set name = ${data.name}, department = ${data.department}, has_shift = ${data.hasShift}
+    where id = ${id}
+    returning id, name, created_at, department, has_shift`
+  return row ? toUser(row) : null
+}
+
+export async function getShifts(): Promise<ShiftDef[]> {
+  const sql = await db()
+  const [row] = await sql<{ value: ShiftDef[] }[]>`select value from app_settings where key = 'shifts'`
+  if (!row) return DEFAULT_SHIFTS
+  // pastikan urutan & kelengkapan kode tetap sama dengan default
+  return DEFAULT_SHIFTS.map((d) => row.value.find((s) => s.code === d.code) ?? d)
+}
+
+export async function saveShifts(shifts: ShiftDef[]) {
+  const sql = await db()
+  await sql`
+    insert into app_settings (key, value) values ('shifts', ${sql.json(shifts as unknown as postgres.JSONValue)})
+    on conflict (key) do update set value = excluded.value, updated_at = now()`
+}
+
+export async function listRemarks(): Promise<ScheduleRemark[]> {
+  const sql = await db()
+  const rows = await sql<{ user_id: string; month: string; remark: string }[]>`
+    select user_id, month, remark from schedule_remarks where remark <> ''`
+  return rows.map((r) => ({ userId: r.user_id, month: r.month, remark: r.remark }))
+}
+
+export async function upsertRemark(r: ScheduleRemark) {
+  const sql = await db()
+  await sql`
+    insert into schedule_remarks (user_id, month, remark) values (${r.userId}, ${r.month}, ${r.remark})
+    on conflict (user_id, month) do update set remark = excluded.remark`
 }

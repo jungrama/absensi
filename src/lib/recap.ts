@@ -1,9 +1,11 @@
-import type { Attendance, DayStatus, LeaveRequest, RecapOverride, User } from "./types"
+import type { Attendance, DayStatus, LeaveRequest, RecapOverride, ShiftCode, User } from "./types"
 
 export interface RecapCell {
   status: DayStatus
   in?: string
   out?: string
+  /** kode shift pilihan admin (kalau dikoreksi) */
+  shift?: ShiftCode
   /** true kalau sel ini hasil koreksi manual admin */
   edited?: boolean
   note?: string
@@ -84,7 +86,7 @@ export function periodLabel(start: string, end: string) {
 }
 
 export function buildRecap(
-  users: User[],
+  users: Pick<User, "id" | "name">[],
   attendance: Attendance[],
   start: string,
   end: string,
@@ -138,6 +140,7 @@ export function buildRecap(
               status: o.status,
               in: o.checkIn ?? undefined,
               out: o.checkOut ?? undefined,
+              shift: o.shift ?? undefined,
               edited: true,
               note: o.note || undefined,
               auto,

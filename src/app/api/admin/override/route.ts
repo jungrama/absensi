@@ -1,7 +1,8 @@
 import { isAdmin } from "@/lib/admin-auth"
 import { deleteOverride, getUser, upsertOverride } from "@/lib/db"
 import { isDateKey, normalizeTime } from "@/lib/validate"
-import type { DayStatus } from "@/lib/types"
+import { SHIFT_CODES } from "@/lib/shifts"
+import type { DayStatus, ShiftCode } from "@/lib/types"
 
 const STATUSES: DayStatus[] = ["hadir", "off", "izin", "sakit"]
 
@@ -13,6 +14,7 @@ export async function PUT(req: Request) {
     status?: DayStatus
     checkIn?: string | null
     checkOut?: string | null
+    shift?: ShiftCode | null
     note?: string
   }
   const bad = (error: string) => Response.json({ error }, { status: 400 })
@@ -21,11 +23,16 @@ export async function PUT(req: Request) {
   }
   let checkIn: string | null = null
   let checkOut: string | null = null
+  let shift: ShiftCode | null = null
   if (body.status === "hadir") {
     checkIn = body.checkIn ? normalizeTime(body.checkIn) : null
     checkOut = body.checkOut ? normalizeTime(body.checkOut) : null
     if ((body.checkIn && !checkIn) || (body.checkOut && !checkOut)) return bad("Format jam tidak valid")
-    if (!checkIn && !checkOut) return bad("Isi minimal jam masuk atau jam pulang")
+    if (body.shift) {
+      if (!SHIFT_CODES.includes(body.shift)) return bad("Shift tidak valid")
+      shift = body.shift
+    }
+    if (!checkIn && !checkOut && !shift) return bad("Isi jam masuk/pulang atau pilih shift")
   }
   if (!(await getUser(body.userId))) return Response.json({ error: "User tidak ditemukan" }, { status: 404 })
   await upsertOverride({
@@ -34,6 +41,7 @@ export async function PUT(req: Request) {
     status: body.status as DayStatus,
     checkIn,
     checkOut,
+    shift,
     note: String(body.note ?? "").trim().slice(0, 300),
   })
   return Response.json({ ok: true })

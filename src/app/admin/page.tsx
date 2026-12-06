@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { toast } from "sonner"
-import { Loader2, LogOut, MapPin, RefreshCw, X } from "lucide-react"
+import { Loader2, LogOut, MapPin, Pencil, RefreshCw, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -14,8 +14,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PhotoDialog, TypeBadge } from "@/components/attendance-list"
 import { AdminRecap } from "@/components/admin-recap"
 import { AdminLeaves } from "@/components/admin-leaves"
+import { AdminSchedule } from "@/components/admin-schedule"
+import { UserSettingsDialog } from "@/components/user-settings-dialog"
+import { DEFAULT_SHIFTS } from "@/lib/shifts"
 import { formatDateTime, osmLink } from "@/lib/format"
-import type { Attendance, LeaveRequest, RecapOverride, User } from "@/lib/types"
+import type { Attendance, LeaveRequest, RecapOverride, ScheduleRemark, ShiftDef, User } from "@/lib/types"
 
 type AdminUser = User & { total: number; lastAt: string | null }
 type Data = {
@@ -23,6 +26,8 @@ type Data = {
   attendance: Attendance[]
   leaves: LeaveRequest[]
   overrides: RecapOverride[]
+  shifts: ShiftDef[]
+  remarks: ScheduleRemark[]
   todayCount: number
 }
 
@@ -71,6 +76,7 @@ export default function AdminPage() {
   const [filterUser, setFilterUser] = useState<AdminUser | null>(null)
   const [selected, setSelected] = useState<Attendance | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const [editUser, setEditUser] = useState<AdminUser | null>(null)
 
   const fetchData = useCallback(
     () =>
@@ -105,6 +111,10 @@ export default function AdminPage() {
   )
 
   const todayCount = data?.todayCount ?? 0
+  const departments = useMemo(
+    () => [...new Set((data?.users ?? []).map((u) => u.department.trim()).filter(Boolean))].sort(),
+    [data]
+  )
   const pendingCount = data?.leaves.filter((l) => l.status === "pending").length ?? 0
 
   async function logout() {
@@ -155,6 +165,7 @@ export default function AdminPage() {
       <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
         <TabsList>
           <TabsTrigger value="recap">Rekap</TabsTrigger>
+          <TabsTrigger value="schedule">Jadwal</TabsTrigger>
           <TabsTrigger value="leaves">
             Izin/Sakit
             {pendingCount > 0 && (
@@ -177,6 +188,18 @@ export default function AdminPage() {
           />
         </TabsContent>
 
+        <TabsContent value="schedule">
+          <AdminSchedule
+            users={data?.users ?? []}
+            attendance={data?.attendance ?? []}
+            leaves={data?.leaves ?? []}
+            overrides={data?.overrides ?? []}
+            remarks={data?.remarks ?? []}
+            shifts={data?.shifts ?? DEFAULT_SHIFTS}
+            onChanged={fetchData}
+          />
+        </TabsContent>
+
         <TabsContent value="leaves">
           <AdminLeaves leaves={data?.leaves ?? []} onChanged={fetchData} />
         </TabsContent>
@@ -188,15 +211,18 @@ export default function AdminPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Nama</TableHead>
+                    <TableHead>Divisi</TableHead>
+                    <TableHead>Shift</TableHead>
                     <TableHead className="text-right">Jumlah absen</TableHead>
                     <TableHead>Absen terakhir</TableHead>
                     <TableHead>Terdaftar</TableHead>
+                    <TableHead />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {data?.users.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">
+                      <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
                         Belum ada pengguna.
                       </TableCell>
                     </TableRow>
@@ -211,9 +237,25 @@ export default function AdminPage() {
                       }}
                     >
                       <TableCell className="font-medium">{u.name}</TableCell>
+                      <TableCell>{u.department || <span className="text-muted-foreground">-</span>}</TableCell>
+                      <TableCell>
+                        {u.hasShift ? <Badge variant="secondary">Shift</Badge> : <span className="text-muted-foreground">Non-shift</span>}
+                      </TableCell>
                       <TableCell className="text-right tabular-nums">{u.total}</TableCell>
                       <TableCell>{u.lastAt ? formatDateTime(u.lastAt) : "-"}</TableCell>
                       <TableCell>{new Date(u.createdAt).toLocaleDateString("id-ID")}</TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setEditUser(u)
+                          }}
+                        >
+                          <Pencil /> Atur
+                        </Button>
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -294,6 +336,12 @@ export default function AdminPage() {
       </Tabs>
 
       <PhotoDialog item={selected} onClose={() => setSelected(null)} />
+      <UserSettingsDialog
+        user={editUser}
+        departments={departments}
+        onClose={() => setEditUser(null)}
+        onSaved={fetchData}
+      />
     </main>
   )
 }

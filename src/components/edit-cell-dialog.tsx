@@ -8,7 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { dateHeader, STATUS_LABEL, weekdayLabel, type RecapCell } from "@/lib/recap"
-import type { DayStatus } from "@/lib/types"
+import { detectShift } from "@/lib/shifts"
+import type { DayStatus, ShiftCode, ShiftDef } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 export interface EditTarget {
@@ -16,6 +17,8 @@ export interface EditTarget {
   name: string
   date: string
   cell: RecapCell
+  /** karyawan shift: tampilkan pilihan P / MDL / S / M */
+  hasShift?: boolean
 }
 
 const STATUSES: DayStatus[] = ["hadir", "off", "izin", "sakit"]
@@ -26,8 +29,18 @@ function autoLabel(auto: RecapCell["auto"]) {
   return `Hadir ${auto.in ?? "–"} s/d ${auto.out ?? "–"}`
 }
 
-function EditForm({ target, onDone }: { target: EditTarget; onDone: (changed: boolean) => void }) {
+function EditForm({
+  target,
+  shifts,
+  onDone,
+}: {
+  target: EditTarget
+  shifts: ShiftDef[]
+  onDone: (changed: boolean) => void
+}) {
   const { cell } = target
+  const [shift, setShift] = useState<ShiftCode | null>(cell.shift ?? null)
+  const autoShift = target.hasShift ? detectShift(shifts, cell.in, cell.out) : null
   const [status, setStatus] = useState<DayStatus>(cell.status)
   const [checkIn, setCheckIn] = useState(toInput(cell.in))
   const [checkOut, setCheckOut] = useState(toInput(cell.out))
@@ -35,8 +48,8 @@ function EditForm({ target, onDone }: { target: EditTarget; onDone: (changed: bo
   const [busy, setBusy] = useState(false)
 
   async function save() {
-    if (status === "hadir" && !checkIn && !checkOut) {
-      toast.error("Isi minimal jam masuk atau jam pulang")
+    if (status === "hadir" && !checkIn && !checkOut && !shift) {
+      toast.error(target.hasShift ? "Isi jam masuk/pulang atau pilih shift" : "Isi minimal jam masuk atau jam pulang")
       return
     }
     setBusy(true)
@@ -49,6 +62,7 @@ function EditForm({ target, onDone }: { target: EditTarget; onDone: (changed: bo
         status,
         checkIn: status === "hadir" ? checkIn || null : null,
         checkOut: status === "hadir" ? checkOut || null : null,
+        shift: status === "hadir" && target.hasShift ? shift : null,
         note,
       }),
     })
@@ -103,6 +117,31 @@ function EditForm({ target, onDone }: { target: EditTarget; onDone: (changed: bo
           </div>
         </div>
 
+        {status === "hadir" && target.hasShift && (
+          <div className="space-y-1.5">
+            <Label>Shift</Label>
+            <div className="grid grid-cols-5 gap-1.5">
+              {([null, ...shifts.map((s) => s.code)] as (ShiftCode | null)[]).map((code) => {
+                const def = shifts.find((s) => s.code === code)
+                return (
+                  <button
+                    key={code ?? "auto"}
+                    type="button"
+                    onClick={() => setShift(code)}
+                    title={def ? `${def.name} ${def.start}–${def.end}` : "Tebak otomatis dari jam"}
+                    className={cn(
+                      "rounded-md border px-1 py-1.5 text-sm transition",
+                      shift === code ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted"
+                    )}
+                  >
+                    {code ?? `Auto${autoShift ? ` (${autoShift})` : ""}`}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
         {status === "hadir" && (
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
@@ -146,10 +185,12 @@ function EditForm({ target, onDone }: { target: EditTarget; onDone: (changed: bo
 
 export function EditCellDialog({
   target,
+  shifts = [],
   onClose,
   onSaved,
 }: {
   target: EditTarget | null
+  shifts?: ShiftDef[]
   onClose: () => void
   onSaved: () => void
 }) {
@@ -160,6 +201,7 @@ export function EditCellDialog({
           <EditForm
             key={`${target.userId}|${target.date}`}
             target={target}
+            shifts={shifts}
             onDone={(changed) => {
               onClose()
               if (changed) onSaved()

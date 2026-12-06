@@ -4,6 +4,25 @@ export interface User {
   id: string
   name: string
   createdAt: string
+  /** divisi untuk pengelompokan di jadwal, mis. "Office", "House Keeping" */
+  department: string
+  /** true kalau karyawan bekerja dengan shift (P / MDL / S / M) */
+  hasShift: boolean
+}
+
+export type ShiftCode = "P" | "MDL" | "S" | "M"
+
+export interface ShiftDef {
+  code: ShiftCode
+  name: string
+  start: string // "HH:mm"
+  end: string // "HH:mm" (boleh lewat tengah malam, mis. M 21:00 - 08:00)
+}
+
+export interface ScheduleRemark {
+  userId: string
+  month: string // YYYY-MM
+  remark: string
 }
 
 export interface Attendance {
@@ -46,6 +65,8 @@ export interface RecapOverride {
   status: DayStatus
   checkIn: string | null // "H:mm"
   checkOut: string | null
+  /** kode shift pilihan admin (khusus karyawan shift) */
+  shift: ShiftCode | null
   note: string
   updatedAt: string
 }

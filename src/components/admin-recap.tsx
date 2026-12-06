@@ -223,6 +223,14 @@ export function AdminRecap({
                           </td>,
                         ]
                       }
+                      if (!cell.in && !cell.out) {
+                        return [
+                          <td key={d} colSpan={2} title={title} onClick={open} className={base}>
+                            {cell.shift ?? "Hadir"}
+                            {mark}
+                          </td>,
+                        ]
+                      }
                       return [
                         <td key={d + "in"} title={title} onClick={open} className={base}>
                           {cell.in ?? ""}
