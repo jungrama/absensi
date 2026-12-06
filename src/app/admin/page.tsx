@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PhotoDialog, TypeBadge } from "@/components/attendance-list"
+import { AdminRecap } from "@/components/admin-recap"
 import { formatDateTime, osmLink } from "@/lib/format"
 import type { Attendance, User } from "@/lib/types"
 
@@ -59,7 +60,7 @@ function LoginForm({ onLogin }: { onLogin: () => void }) {
 export default function AdminPage() {
   const [state, setState] = useState<"loading" | "login" | "ready">("loading")
   const [data, setData] = useState<Data | null>(null)
-  const [tab, setTab] = useState("users")
+  const [tab, setTab] = useState("recap")
   const [filterUser, setFilterUser] = useState<AdminUser | null>(null)
   const [selected, setSelected] = useState<Attendance | null>(null)
   const [refreshing, setRefreshing] = useState(false)
@@ -108,7 +109,7 @@ export default function AdminPage() {
   if (state === "login") return <LoginForm onLogin={load} />
 
   return (
-    <main className="mx-auto w-full max-w-5xl space-y-4 p-4 sm:py-8">
+    <main className="mx-auto w-full max-w-7xl space-y-4 p-4 sm:py-8">
       <div className="flex items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-semibold">Dashboard Admin</h1>
@@ -145,9 +146,14 @@ export default function AdminPage() {
 
       <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
         <TabsList>
+          <TabsTrigger value="recap">Rekap</TabsTrigger>
           <TabsTrigger value="users">Pengguna</TabsTrigger>
           <TabsTrigger value="attendance">Semua Absensi</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="recap">
+          <AdminRecap users={data?.users ?? []} attendance={data?.attendance ?? []} />
+        </TabsContent>
 
         <TabsContent value="users">
           <Card>
