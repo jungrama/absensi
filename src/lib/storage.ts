@@ -1,7 +1,7 @@
 import "server-only"
 import { promises as fs } from "fs"
 import path from "path"
-import { get, put } from "@vercel/blob"
+import { del, get, put } from "@vercel/blob"
 
 /**
  * Penyimpanan file (foto absen, surat sakit).
@@ -36,3 +36,12 @@ export async function readFile(key: string): Promise<BodyInit | null> {
 
 export const savePhoto = (name: string, data: Buffer) => saveFile(`photos/${name}`, data, "image/jpeg")
 export const readPhoto = (name: string) => readFile(`photos/${name}`)
+
+export async function deleteFiles(keys: string[]) {
+  if (keys.length === 0) return
+  if (blobEnabled()) {
+    await del(keys)
+    return
+  }
+  await Promise.all(keys.map((k) => fs.rm(path.join(LOCAL_DIR, k), { force: true })))
+}

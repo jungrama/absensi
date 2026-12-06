@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto"
-import { getUser, insertLeave, listLeaves } from "@/lib/db"
+import { insertLeave, listLeaves } from "@/lib/db"
+import { currentUser, unauthorized } from "@/lib/user-auth"
 import { saveFile } from "@/lib/storage"
 import { ATTACHMENT_TYPES, daysBetween, isDateKey } from "@/lib/validate"
 import type { LeaveType } from "@/lib/types"
@@ -7,15 +8,17 @@ import type { LeaveType } from "@/lib/types"
 const MAX_FILE = 4 * 1024 * 1024
 const MAX_DAYS = 30
 
-export async function GET(req: Request) {
-  const userId = new URL(req.url).searchParams.get("userId")
-  if (!userId) return Response.json({ error: "userId wajib" }, { status: 400 })
-  return Response.json({ items: await listLeaves(userId) })
+export async function GET() {
+  const user = await currentUser()
+  if (!user) return unauthorized()
+  return Response.json({ items: await listLeaves(user.id) })
 }
 
 export async function POST(req: Request) {
+  const user = await currentUser()
+  if (!user) return unauthorized()
+  const userId = user.id
   const form = await req.formData()
-  const userId = String(form.get("userId") ?? "")
   const type = String(form.get("type") ?? "") as LeaveType
   const startDate = String(form.get("startDate") ?? "")
   const endDate = String(form.get("endDate") ?? "")
@@ -32,9 +35,6 @@ export async function POST(req: Request) {
   if (hasFile && (file.size > MAX_FILE || !ATTACHMENT_TYPES[file.type])) {
     return bad("Lampiran harus foto (JPG/PNG/WEBP/HEIC) atau PDF, maksimal 4 MB")
   }
-
-  const user = await getUser(userId)
-  if (!user) return Response.json({ error: "User tidak ditemukan" }, { status: 404 })
 
   const id = randomUUID()
   let attachment: string | null = null

@@ -2,26 +2,35 @@
 
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
-import { Download, Loader2, Search } from "lucide-react"
+import { id as localeId } from "date-fns/locale"
+import { CalendarRange, ChevronLeft, ChevronRight, Download, Search } from "lucide-react"
+import { useAdminData } from "@/components/admin-data"
+import { PageHeader } from "@/components/admin-shell"
+import { EditCellDialog, type EditTarget } from "@/components/edit-cell-dialog"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { ButtonGroup } from "@/components/ui/button-group"
+import { Calendar } from "@/components/ui/calendar"
+import { Card, CardContent } from "@/components/ui/card"
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Spinner } from "@/components/ui/spinner"
 import {
   addDays,
   buildRecap,
   currentMonth,
   currentWeek,
   dateHeader,
+  dateKey,
   datesBetween,
   isSunday,
+  parseDateKey,
   periodLabel,
   STATUS_LABEL,
   weekdayLabel,
   type RecapCell,
 } from "@/lib/recap"
-import type { Attendance, LeaveRequest, RecapOverride, User } from "@/lib/types"
-import { EditCellDialog, type EditTarget } from "@/components/edit-cell-dialog"
 import { cn } from "@/lib/utils"
 
 const MAX_DAYS = 62
@@ -32,19 +41,48 @@ const STATUS_CLASS: Record<Exclude<RecapCell["status"], "hadir">, string> = {
   sakit: "bg-sky-100 font-semibold text-sky-800 dark:bg-sky-900/40 dark:text-sky-200",
 }
 
-export function AdminRecap({
-  users,
-  attendance,
-  leaves,
-  overrides,
-  onChanged,
-}: {
-  users: User[]
-  attendance: Attendance[]
-  leaves: LeaveRequest[]
-  overrides: RecapOverride[]
-  onChanged: () => void
-}) {
+const shortDate = (k: string) =>
+  new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric" }).format(parseDateKey(k))
+
+function RangePicker({ range, onChange }: { range: { start: string; end: string }; onChange: (r: { start: string; end: string }) => void }) {
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState<{ from?: Date; to?: Date } | undefined>()
+  const selected = draft ?? { from: parseDateKey(range.start), to: parseDateKey(range.end) }
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o)
+        setDraft(undefined)
+      }}
+    >
+      <PopoverTrigger render={<Button variant="outline" className="justify-start font-normal" />}>
+        <CalendarRange className="text-muted-foreground" />
+        {shortDate(range.start)} – {shortDate(range.end)}
+      </PopoverTrigger>
+      <PopoverContent className="w-auto p-0" align="start">
+        <Calendar
+          mode="range"
+          locale={localeId}
+          numberOfMonths={2}
+          defaultMonth={selected.from}
+          selected={selected as { from: Date; to?: Date }}
+          onSelect={(r) => {
+            setDraft(r ?? undefined)
+            if (r?.from && r.to && r.from.getTime() !== r.to.getTime()) {
+              onChange({ start: dateKey(r.from), end: dateKey(r.to) })
+              setOpen(false)
+              setDraft(undefined)
+            }
+          }}
+        />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export function AdminRecap() {
+  const { users, attendance, leaves, overrides, shifts, reload: onChanged } = useAdminData()
   const [editing, setEditing] = useState<EditTarget | null>(null)
   const [range, setRange] = useState(() => currentWeek())
   const [title, setTitle] = useState("Presensi")
@@ -60,6 +98,7 @@ export function AdminRecap({
     return buildRecap(filteredUsers, attendance, range.start, range.end, { leaves, overrides })
   }, [users, attendance, leaves, overrides, range, query, valid])
 
+  const shiftUsers = useMemo(() => new Set(users.filter((u) => u.hasShift).map((u) => u.id)), [users])
   const shift = (days: number) => setRange((r) => ({ start: addDays(r.start, days), end: addDays(r.end, days) }))
   const span = datesBetween(range.start, range.end).length
 
@@ -77,30 +116,23 @@ export function AdminRecap({
   }
 
   return (
+    <>
+      <PageHeader
+        title="Rekap Absensi"
+        description="Jam masuk & pulang per hari. Klik sel untuk mengoreksi."
+        actions={
+          <Button onClick={exportExcel} disabled={!recap || exporting}>
+            {exporting ? <Spinner /> : <Download />} Export Excel
+          </Button>
+        }
+      />
     <Card>
-      <CardHeader className="space-y-3">
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="start">Dari</Label>
-            <Input
-              id="start"
-              type="date"
-              value={range.start}
-              onChange={(e) => e.target.value && setRange((r) => ({ ...r, start: e.target.value }))}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="end">Sampai</Label>
-            <Input
-              id="end"
-              type="date"
-              value={range.end}
-              onChange={(e) => e.target.value && setRange((r) => ({ ...r, end: e.target.value }))}
-            />
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            <Button variant="outline" onClick={() => shift(-span)} aria-label="Periode sebelumnya">
-              ‹
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <RangePicker range={range} onChange={setRange} />
+          <ButtonGroup>
+            <Button variant="outline" size="icon" onClick={() => shift(-span)} aria-label="Periode sebelumnya">
+              <ChevronLeft />
             </Button>
             <Button variant="outline" onClick={() => setRange(currentWeek())}>
               Minggu ini
@@ -108,37 +140,36 @@ export function AdminRecap({
             <Button variant="outline" onClick={() => setRange(currentMonth())}>
               Bulan ini
             </Button>
-            <Button variant="outline" onClick={() => shift(span)} aria-label="Periode berikutnya">
-              ›
+            <Button variant="outline" size="icon" onClick={() => shift(span)} aria-label="Periode berikutnya">
+              <ChevronRight />
             </Button>
-          </div>
+          </ButtonGroup>
         </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="relative min-w-48 flex-1">
-            <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              placeholder="Cari nama karyawan…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="pl-8"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="title">Judul</Label>
-            <Input id="title" value={title} onChange={(e) => setTitle(e.target.value)} className="w-48" />
-          </div>
-          <Button onClick={exportExcel} disabled={!recap || exporting}>
-            {exporting ? <Loader2 className="animate-spin" /> : <Download />} Export Excel
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <InputGroup className="min-w-48 flex-1">
+            <InputGroupInput placeholder="Cari nama karyawan…" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <InputGroupAddon>
+              <Search />
+            </InputGroupAddon>
+          </InputGroup>
+          <Input
+            aria-label="Judul laporan"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="w-full sm:w-48"
+            placeholder="Judul laporan"
+          />
         </div>
         {!valid && (
           <p className="text-sm text-destructive">
             Rentang tanggal tidak valid (tanggal awal harus sebelum akhir, maksimal {MAX_DAYS} hari).
           </p>
         )}
-      </CardHeader>
+      </CardContent>
+    </Card>
 
       {recap && (
+        <Card>
         <CardContent>
           <div className="mb-3 text-center">
             <p className="font-semibold uppercase">{title}</p>
@@ -193,8 +224,13 @@ export function AdminRecap({
               <tbody>
                 {recap.rows.length === 0 && (
                   <tr>
-                    <td colSpan={2 + recap.dates.length * 2} className="py-8 text-center text-muted-foreground">
-                      Tidak ada karyawan.
+                    <td colSpan={2 + recap.dates.length * 2}>
+                      <Empty>
+                        <EmptyHeader>
+                          <EmptyTitle>Tidak ada karyawan</EmptyTitle>
+                          <EmptyDescription>Coba ubah kata kunci pencarian.</EmptyDescription>
+                        </EmptyHeader>
+                      </Empty>
                     </td>
                   </tr>
                 )}
@@ -204,7 +240,8 @@ export function AdminRecap({
                     <td className="sticky left-10 z-10 border bg-background px-2 whitespace-nowrap">{row.name}</td>
                     {recap.dates.flatMap((d) => {
                       const cell = row.cells[d]
-                      const open = () => setEditing({ userId: row.userId, name: row.name, date: d, cell })
+                      const open = () =>
+                        setEditing({ userId: row.userId, name: row.name, date: d, cell, hasShift: shiftUsers.has(row.userId) })
                       const base = cn(
                         "relative cursor-pointer border px-3 py-1 text-center tabular-nums hover:outline-2 hover:-outline-offset-2 hover:outline-primary",
                         cell.edited && "italic"
@@ -264,8 +301,9 @@ export function AdminRecap({
             ≤ 20 jam setelah masuk dicatat di tanggal masuk. Izin/sakit tampil kalau pengajuannya disetujui.
           </p>
         </CardContent>
+        </Card>
       )}
-      <EditCellDialog target={editing} onClose={() => setEditing(null)} onSaved={onChanged} />
-    </Card>
+      <EditCellDialog target={editing} shifts={shifts} onClose={() => setEditing(null)} onSaved={onChanged} />
+    </>
   )
 }

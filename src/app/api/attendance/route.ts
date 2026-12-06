@@ -1,20 +1,23 @@
 import { randomUUID } from "crypto"
-import { getUser, insertAttendance, listAttendance } from "@/lib/db"
+import { insertAttendance, listAttendance } from "@/lib/db"
+import { currentUser, unauthorized } from "@/lib/user-auth"
 import { savePhoto } from "@/lib/storage"
 import type { AttendanceType } from "@/lib/types"
 
 // Batas body request Vercel ~4.5 MB
 const MAX_PHOTO = 4 * 1024 * 1024
 
-export async function GET(req: Request) {
-  const userId = new URL(req.url).searchParams.get("userId")
-  if (!userId) return Response.json({ error: "userId wajib" }, { status: 400 })
-  return Response.json({ items: await listAttendance(userId) })
+export async function GET() {
+  const user = await currentUser()
+  if (!user) return unauthorized()
+  return Response.json({ items: await listAttendance(user.id) })
 }
 
 export async function POST(req: Request) {
+  const user = await currentUser()
+  if (!user) return unauthorized()
+  const userId = user.id
   const form = await req.formData()
-  const userId = String(form.get("userId") ?? "")
   const type = String(form.get("type") ?? "") as AttendanceType
   const lat = Number(form.get("lat"))
   const lng = Number(form.get("lng"))
@@ -24,7 +27,6 @@ export async function POST(req: Request) {
   const photo = form.get("photo")
 
   if (
-    !userId ||
     !["masuk", "pulang"].includes(type) ||
     !Number.isFinite(lat) ||
     !Number.isFinite(lng) ||
@@ -35,9 +37,6 @@ export async function POST(req: Request) {
   ) {
     return Response.json({ error: "Data absensi tidak valid" }, { status: 400 })
   }
-
-  const user = await getUser(userId)
-  if (!user) return Response.json({ error: "User tidak ditemukan" }, { status: 404 })
 
   const id = randomUUID()
   const fileName = `${id}.jpg`

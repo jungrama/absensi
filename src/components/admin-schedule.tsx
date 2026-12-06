@@ -2,13 +2,18 @@
 
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
-import { Clock, Download, Loader2, Search } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader } from "@/components/ui/card"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { ChevronLeft, ChevronRight, Clock, Download, Search } from "lucide-react"
+import { useAdminData } from "@/components/admin-data"
+import { PageHeader } from "@/components/admin-shell"
+import { DialogActions } from "@/components/admin-ui"
 import { EditCellDialog, type EditTarget } from "@/components/edit-cell-dialog"
+import { ResponsiveDialog } from "@/components/responsive-dialog"
+import { Button } from "@/components/ui/button"
+import { ButtonGroup } from "@/components/ui/button-group"
+import { Card, CardContent } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
+import { Spinner } from "@/components/ui/spinner"
 import { isSunday } from "@/lib/recap"
 import {
   addMonths,
@@ -18,7 +23,7 @@ import {
   PRESENT_MARK,
   type ScheduleCell,
 } from "@/lib/schedule"
-import type { Attendance, LeaveRequest, RecapOverride, ScheduleRemark, ShiftDef, User } from "@/lib/types"
+import type { ShiftDef } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 const fmtTime = (t: string) => (t === "00:00" ? "24.00" : t.replace(":", "."))
@@ -35,19 +40,23 @@ function ShiftSettingsDialog({
   onSaved: () => void
 }) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        {open && (
-          <ShiftSettingsForm
-            shifts={shifts}
-            onDone={() => {
-              onOpenChange(false)
-              onSaved()
-            }}
-          />
-        )}
-      </DialogContent>
-    </Dialog>
+    <ResponsiveDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Jam Shift"
+      description="Dipakai untuk menebak shift dari jam absen. Shift lewat tengah malam (mis. 21.00 – 08.00) didukung."
+      className="sm:max-w-lg"
+    >
+      {open && (
+        <ShiftSettingsForm
+          shifts={shifts}
+          onDone={() => {
+            onOpenChange(false)
+            onSaved()
+          }}
+        />
+      )}
+    </ResponsiveDialog>
   )
 }
 
@@ -57,7 +66,8 @@ function ShiftSettingsForm({ shifts, onDone }: { shifts: ShiftDef[]; onDone: () 
   const update = (code: string, patch: Partial<ShiftDef>) =>
     setDraft((d) => d.map((s) => (s.code === code ? { ...s, ...patch } : s)))
 
-  async function save() {
+  async function save(e: React.FormEvent) {
+    e.preventDefault()
     setBusy(true)
     const res = await fetch("/api/admin/shifts", {
       method: "PUT",
@@ -71,36 +81,28 @@ function ShiftSettingsForm({ shifts, onDone }: { shifts: ShiftDef[]; onDone: () 
   }
 
   return (
-    <>
-      <DialogHeader>
-        <DialogTitle>Jam Shift</DialogTitle>
-        <DialogDescription>
-          Dipakai untuk menebak shift dari jam absen. Shift yang lewat tengah malam (mis. 21.00 – 08.00) didukung.
-        </DialogDescription>
-      </DialogHeader>
+    <form onSubmit={save}>
       <div className="space-y-2">
-        <div className="grid grid-cols-[2.5rem_1fr_8rem_8rem] gap-2 text-xs text-muted-foreground">
-          <span>Kode</span>
-          <span>Nama</span>
-          <span>Mulai</span>
-          <span>Selesai</span>
-        </div>
         {draft.map((s) => (
-          <div key={s.code} className="grid grid-cols-[2.5rem_1fr_8rem_8rem] items-center gap-2">
-            <span className="font-semibold">{s.code}</span>
-            <Input value={s.name} maxLength={30} onChange={(e) => update(s.code, { name: e.target.value })} />
-            <Input type="time" value={s.start} onChange={(e) => update(s.code, { start: e.target.value })} />
-            <Input type="time" value={s.end} onChange={(e) => update(s.code, { end: e.target.value })} />
+          <div key={s.code} className="grid grid-cols-[2.75rem_1fr] items-center gap-2 rounded-lg border p-2 sm:grid-cols-[2.75rem_1fr_7.5rem_7.5rem]">
+            <span className="row-span-2 flex size-10 items-center justify-center rounded-md bg-muted text-sm font-semibold sm:row-span-1">
+              {s.code}
+            </span>
+            <Input aria-label={`Nama shift ${s.code}`} value={s.name} maxLength={30} onChange={(e) => update(s.code, { name: e.target.value })} />
+            <div className="col-start-2 grid grid-cols-2 gap-2 sm:col-start-auto sm:contents">
+              <Input aria-label={`Mulai ${s.code}`} type="time" value={s.start} onChange={(e) => update(s.code, { start: e.target.value })} />
+              <Input aria-label={`Selesai ${s.code}`} type="time" value={s.end} onChange={(e) => update(s.code, { end: e.target.value })} />
+            </div>
           </div>
         ))}
-        <p className="text-xs text-muted-foreground">Untuk jam 24.00 isi 00:00.</p>
+        <p className="text-xs text-muted-foreground">Format: nama, jam mulai, jam selesai. Untuk jam 24.00 isi 00:00.</p>
       </div>
-      <DialogFooter>
-        <Button onClick={save} disabled={busy}>
-          {busy && <Loader2 className="animate-spin" />} Simpan
+      <DialogActions>
+        <Button type="submit" disabled={busy}>
+          {busy && <Spinner />} Simpan
         </Button>
-      </DialogFooter>
-    </>
+      </DialogActions>
+    </form>
   )
 }
 
@@ -150,23 +152,8 @@ function cellClass(cell: ScheduleCell) {
   )
 }
 
-export function AdminSchedule({
-  users,
-  attendance,
-  leaves,
-  overrides,
-  remarks,
-  shifts,
-  onChanged,
-}: {
-  users: User[]
-  attendance: Attendance[]
-  leaves: LeaveRequest[]
-  overrides: RecapOverride[]
-  remarks: ScheduleRemark[]
-  shifts: ShiftDef[]
-  onChanged: () => void
-}) {
+export function AdminSchedule() {
+  const { users, attendance, leaves, overrides, remarks, shifts, reload: onChanged } = useAdminData()
   const [month, setMonth] = useState(() => currentMonthKey())
   const [title, setTitle] = useState("Team Schedule")
   const [query, setQuery] = useState("")
@@ -202,51 +189,57 @@ export function AdminSchedule({
   }
 
   return (
+    <>
+      <PageHeader
+        title="Jadwal Tim"
+        description="Format Team Schedule bulanan per divisi."
+        actions={
+          <>
+            <Button variant="outline" onClick={() => setShiftOpen(true)}>
+              <Clock /> Jam Shift
+            </Button>
+            <Button onClick={exportExcel} disabled={exporting}>
+              {exporting ? <Spinner /> : <Download />} Export Excel
+            </Button>
+          </>
+        }
+      />
     <Card>
-      <CardHeader className="space-y-3">
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="month">Bulan</Label>
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <ButtonGroup>
+            <Button variant="outline" size="icon" onClick={() => setMonth((m) => addMonths(m, -1))} aria-label="Bulan sebelumnya">
+              <ChevronLeft />
+            </Button>
             <Input
-              id="month"
+              aria-label="Bulan"
               type="month"
               value={month}
               onChange={(e) => e.target.value && setMonth(e.target.value)}
-              className="w-44"
+              className="w-40"
             />
-          </div>
-          <div className="flex gap-1.5">
-            <Button variant="outline" onClick={() => setMonth((m) => addMonths(m, -1))} aria-label="Bulan sebelumnya">
-              ‹
+            <Button variant="outline" size="icon" onClick={() => setMonth((m) => addMonths(m, 1))} aria-label="Bulan berikutnya">
+              <ChevronRight />
             </Button>
-            <Button variant="outline" onClick={() => setMonth(currentMonthKey())}>
-              Bulan ini
-            </Button>
-            <Button variant="outline" onClick={() => setMonth((m) => addMonths(m, 1))} aria-label="Bulan berikutnya">
-              ›
-            </Button>
-          </div>
-          <Button variant="outline" onClick={() => setShiftOpen(true)}>
-            <Clock /> Jam Shift
+          </ButtonGroup>
+          <Button variant="ghost" onClick={() => setMonth(currentMonthKey())}>
+            Bulan ini
           </Button>
         </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="relative min-w-48 flex-1">
-            <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              placeholder="Cari nama atau divisi…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="pl-8"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="sched-title">Judul</Label>
-            <Input id="sched-title" value={title} onChange={(e) => setTitle(e.target.value)} className="w-48" />
-          </div>
-          <Button onClick={exportExcel} disabled={exporting}>
-            {exporting ? <Loader2 className="animate-spin" /> : <Download />} Export Excel
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <InputGroup className="min-w-48 flex-1">
+            <InputGroupInput placeholder="Cari nama atau divisi…" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <InputGroupAddon>
+              <Search />
+            </InputGroupAddon>
+          </InputGroup>
+          <Input
+            aria-label="Judul laporan"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="w-full sm:w-48"
+            placeholder="Judul laporan"
+          />
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <span>
@@ -258,8 +251,10 @@ export function AdminSchedule({
             </span>
           ))}
         </div>
-      </CardHeader>
+      </CardContent>
+    </Card>
 
+    <Card>
       <CardContent>
         <p className="mb-2 text-center font-semibold">
           {title} - {monthLabel(month)}
@@ -386,12 +381,13 @@ export function AdminSchedule({
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
           Klik sel untuk mengedit. Shift karyawan ditebak otomatis dari jam absen (bisa diganti admin). Divisi & status
-          shift karyawan diatur di tab Pengguna. Tanggal yang belum lewat dibiarkan kosong.
+          shift karyawan diatur di menu Karyawan. Tanggal yang belum lewat dibiarkan kosong.
         </p>
       </CardContent>
 
+    </Card>
       <EditCellDialog target={editing} shifts={shifts} onClose={() => setEditing(null)} onSaved={onChanged} />
       <ShiftSettingsDialog open={shiftOpen} onOpenChange={setShiftOpen} shifts={shifts} onSaved={onChanged} />
-    </Card>
+    </>
   )
 }

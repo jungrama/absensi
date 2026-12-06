@@ -6,7 +6,6 @@ import { Camera, Loader2, MapPin, RefreshCw, RotateCcw, Send, SwitchCamera, X } 
 import { Button } from "@/components/ui/button"
 import { captureWithStamp, renderMap } from "@/lib/stamp"
 import { formatCoord, formatDateTime } from "@/lib/format"
-import type { LocalUser } from "@/lib/local-user"
 import type { AttendanceType } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -31,10 +30,12 @@ function distanceM(a: Position, b: Position) {
 
 export function CameraCapture({
   user,
+  initialType = "masuk",
   onClose,
   onSaved,
 }: {
-  user: LocalUser
+  user: { name: string }
+  initialType?: AttendanceType
   onClose: () => void
   onSaved: () => void
 }) {
@@ -57,7 +58,7 @@ export function CameraCapture({
   const mapUrl = useMemo(() => map?.toDataURL(), [map])
 
   const [now, setNow] = useState(() => new Date())
-  const [type, setType] = useState<AttendanceType>("masuk")
+  const [type, setType] = useState<AttendanceType>(initialType)
   const [shot, setShot] = useState<{ blob: Blob; url: string; pos: Position; address: string } | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -178,7 +179,6 @@ export function CameraCapture({
     setBusy(true)
     try {
       const fd = new FormData()
-      fd.set("userId", user.id)
       fd.set("type", type)
       fd.set("lat", String(shot.pos.lat))
       fd.set("lng", String(shot.pos.lng))
@@ -195,11 +195,11 @@ export function CameraCapture({
     } finally {
       setBusy(false)
     }
-  }, [shot, user.id, type, onSaved])
+  }, [shot, type, onSaved])
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black text-white">
-      <div className="flex items-center justify-between p-3">
+    <div className="fixed inset-0 z-50 flex h-dvh flex-col bg-black text-white">
+      <div className="flex items-center justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <Button variant="ghost" size="icon" className="text-white hover:bg-white/10 hover:text-white" onClick={onClose}>
           <X />
         </Button>
@@ -283,7 +283,7 @@ export function CameraCapture({
         )}
       </div>
 
-      <div className="flex items-center justify-center gap-6 p-5">
+      <div className="flex items-center justify-center gap-6 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         {shot ? (
           <>
             <Button variant="secondary" size="lg" disabled={busy} onClick={() => setShot(null)}>

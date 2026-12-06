@@ -2,16 +2,17 @@
 
 import { useState } from "react"
 import { toast } from "sonner"
-import { Loader2, Send } from "lucide-react"
+import { CalendarOff, Paperclip, Send, Stethoscope } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
-import type { LocalUser } from "@/lib/local-user"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { dateKey } from "@/lib/recap"
+import { useSession } from "@/lib/session"
 import type { LeaveType } from "@/lib/types"
-import { cn } from "@/lib/utils"
 
 const MAX_UPLOAD = 4 * 1024 * 1024
 
@@ -32,7 +33,8 @@ async function compressImage(file: File): Promise<File> {
   }
 }
 
-function LeaveForm({ user, onDone }: { user: LocalUser; onDone: () => void }) {
+function LeaveForm({ onDone }: { onDone: () => void }) {
+  const { reloadLeaves } = useSession()
   const [type, setType] = useState<LeaveType>("sakit")
   const [startDate, setStartDate] = useState(() => dateKey(new Date()))
   const [endDate, setEndDate] = useState(() => dateKey(new Date()))
@@ -48,7 +50,6 @@ function LeaveForm({ user, onDone }: { user: LocalUser; onDone: () => void }) {
     setBusy(true)
     try {
       const fd = new FormData()
-      fd.set("userId", user.id)
       fd.set("type", type)
       fd.set("startDate", startDate)
       fd.set("endDate", endDate)
@@ -62,6 +63,7 @@ function LeaveForm({ user, onDone }: { user: LocalUser; onDone: () => void }) {
       const data = await res.json()
       if (!res.ok) throw new Error(data.error ?? "Gagal mengirim pengajuan")
       toast.success("Pengajuan terkirim, menunggu persetujuan admin")
+      await reloadLeaves()
       onDone()
     } catch (err) {
       toast.error((err as Error).message)
@@ -71,113 +73,107 @@ function LeaveForm({ user, onDone }: { user: LocalUser; onDone: () => void }) {
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4">
-      <DialogHeader>
-        <DialogTitle>Ajukan Izin / Sakit</DialogTitle>
-        <DialogDescription>Pengajuan akan ditinjau admin.</DialogDescription>
-      </DialogHeader>
+    <form id="leave-form" onSubmit={submit}>
+      <FieldGroup className="gap-5">
+        <ToggleGroup
+          value={[type]}
+          onValueChange={(v: string[]) => v[0] && setType(v[0] as LeaveType)}
+          variant="outline"
+          className="w-full *:h-11 *:flex-1"
+        >
+          <ToggleGroupItem value="sakit">
+            <Stethoscope /> Sakit
+          </ToggleGroupItem>
+          <ToggleGroupItem value="izin">
+            <CalendarOff /> Izin
+          </ToggleGroupItem>
+        </ToggleGroup>
 
-      <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-muted p-1">
-        {(["sakit", "izin"] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setType(t)}
-            className={cn(
-              "rounded-md py-1.5 text-sm capitalize transition",
-              type === t ? "bg-background font-medium shadow-sm" : "text-muted-foreground"
-            )}
+        <div className="grid grid-cols-2 gap-3">
+          <Field>
+            <FieldLabel htmlFor="leave-start">Dari tanggal</FieldLabel>
+            <Input
+              id="leave-start"
+              type="date"
+              value={startDate}
+              className="h-11"
+              onChange={(e) => {
+                setStartDate(e.target.value)
+                if (e.target.value > endDate) setEndDate(e.target.value)
+              }}
+              required
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="leave-end">Sampai tanggal</FieldLabel>
+            <Input
+              id="leave-end"
+              type="date"
+              value={endDate}
+              min={startDate}
+              className="h-11"
+              onChange={(e) => setEndDate(e.target.value)}
+              required
+            />
+          </Field>
+        </div>
+
+        <Field>
+          <FieldLabel htmlFor="leave-reason">Alasan</FieldLabel>
+          <Textarea
+            id="leave-reason"
+            value={reason}
+            maxLength={1000}
+            rows={3}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder={type === "sakit" ? "Mis. demam, disarankan istirahat 2 hari" : "Mis. urusan keluarga"}
+            required
+          />
+        </Field>
+
+        <Field>
+          <FieldLabel htmlFor="leave-file">{type === "sakit" ? "Surat sakit (wajib)" : "Lampiran (opsional)"}</FieldLabel>
+          <label
+            htmlFor="leave-file"
+            className="flex cursor-pointer items-center gap-3 rounded-xl border border-dashed p-4 transition hover:bg-muted/50"
           >
-            {t}
-          </button>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        <div className="space-y-1.5">
-          <Label htmlFor="leave-start">Dari tanggal</Label>
-          <Input
-            id="leave-start"
-            type="date"
-            value={startDate}
-            onChange={(e) => {
-              setStartDate(e.target.value)
-              if (e.target.value > endDate) setEndDate(e.target.value)
-            }}
-            required
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+              <Paperclip className="size-5 text-muted-foreground" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium">{file ? file.name : "Pilih foto atau PDF"}</span>
+              <span className="block text-xs text-muted-foreground">
+                {file ? `${(file.size / 1024 / 1024).toFixed(1)} MB` : "Bisa langsung foto surat dari kamera"}
+              </span>
+            </span>
+          </label>
+          <input
+            id="leave-file"
+            type="file"
+            accept="image/*,application/pdf"
+            className="sr-only"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="leave-end">Sampai tanggal</Label>
-          <Input
-            id="leave-end"
-            type="date"
-            value={endDate}
-            min={startDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            required
-          />
-        </div>
-      </div>
+          <FieldDescription>Foto besar dikompres otomatis. Maksimal 4 MB.</FieldDescription>
+        </Field>
 
-      <div className="space-y-1.5">
-        <Label htmlFor="leave-reason">Alasan</Label>
-        <Textarea
-          id="leave-reason"
-          value={reason}
-          maxLength={1000}
-          onChange={(e) => setReason(e.target.value)}
-          placeholder={type === "sakit" ? "Mis. demam, disarankan istirahat 2 hari" : "Mis. urusan keluarga"}
-          required
-        />
-      </div>
-
-      <div className="space-y-1.5">
-        <Label htmlFor="leave-file">
-          {type === "sakit" ? "Surat sakit (wajib)" : "Lampiran (opsional)"}
-        </Label>
-        <Input
-          id="leave-file"
-          type="file"
-          accept="image/*,application/pdf"
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-        />
-        <p className="text-xs text-muted-foreground">Foto atau PDF, maksimal 4 MB.</p>
-      </div>
-
-      <DialogFooter>
-        <Button type="submit" className="w-full" disabled={busy}>
-          {busy ? <Loader2 className="animate-spin" /> : <Send />} Kirim Pengajuan
+        <Button type="submit" size="lg" className="h-11 w-full" disabled={busy}>
+          {busy ? <Spinner /> : <Send />} Kirim Pengajuan
         </Button>
-      </DialogFooter>
+      </FieldGroup>
     </form>
   )
 }
 
-export function LeaveFormDialog({
-  user,
-  open,
-  onOpenChange,
-  onSaved,
-}: {
-  user: LocalUser
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onSaved: () => void
-}) {
+export function LeaveFormDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
-        {open && (
-          <LeaveForm
-            user={user}
-            onDone={() => {
-              onOpenChange(false)
-              onSaved()
-            }}
-          />
-        )}
-      </DialogContent>
-    </Dialog>
+    <ResponsiveDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Ajukan Izin / Sakit"
+      description="Pengajuan akan ditinjau admin."
+    >
+      {open && <LeaveForm onDone={() => onOpenChange(false)} />}
+    </ResponsiveDialog>
   )
 }

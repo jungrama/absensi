@@ -8,6 +8,10 @@ export interface User {
   department: string
   /** true kalau karyawan bekerja dengan shift (P / MDL / S / M) */
   hasShift: boolean
+  /** nomor HP untuk login, format 62xxxxxxxx */
+  phone: string | null
+  /** sudah punya PIN (bisa login) */
+  hasPin: boolean
 }
 
 export type ShiftCode = "P" | "MDL" | "S" | "M"

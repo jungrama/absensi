@@ -94,6 +94,19 @@ async function db() {
         remark text not null default '',
         primary key (user_id, month)
       )`
+    await sql`alter table users add column if not exists phone text`
+    await sql`alter table users add column if not exists pin_hash text`
+    await sql`alter table users add column if not exists failed_attempts int not null default 0`
+    await sql`alter table users add column if not exists locked_until timestamptz`
+    await sql`create unique index if not exists users_phone on users (phone) where phone is not null`
+    await sql`
+      create table if not exists sessions (
+        token_hash text primary key,
+        user_id text not null references users(id) on delete cascade,
+        created_at timestamptz not null default now(),
+        expires_at timestamptz not null
+      )`
+    await sql`create index if not exists sessions_user on sessions (user_id)`
   })().catch((e) => {
     globalThis.__absensiSchema = undefined
     throw e
@@ -102,7 +115,16 @@ async function db() {
   return sql
 }
 
-type UserRow = { id: string; name: string; created_at: Date; department: string; has_shift: boolean }
+type UserRow = {
+  id: string
+  name: string
+  created_at: Date
+  department: string
+  has_shift: boolean
+  phone: string | null
+  has_pin: boolean
+}
+const USER_COLS = "id, name, created_at, department, has_shift, phone, (pin_hash is not null) as has_pin"
 type AttendanceRow = {
   id: string
   user_id: string
@@ -122,6 +144,8 @@ const toUser = (r: UserRow): User => ({
   createdAt: r.created_at.toISOString(),
   department: r.department,
   hasShift: r.has_shift,
+  phone: r.phone,
+  hasPin: r.has_pin,
 })
 const toAttendance = (r: AttendanceRow): Attendance => ({
   id: r.id,
@@ -136,19 +160,129 @@ const toAttendance = (r: AttendanceRow): Attendance => ({
   createdAt: r.created_at.toISOString(),
 })
 
-export async function upsertUser(id: string, name: string) {
-  const sql = await db()
-  const [row] = await sql<UserRow[]>`
-    insert into users (id, name) values (${id}, ${name})
-    on conflict (id) do update set name = excluded.name
-    returning id, name, created_at, department, has_shift`
-  return toUser(row)
-}
-
 export async function getUser(id: string) {
   const sql = await db()
-  const [row] = await sql<UserRow[]>`select id, name, created_at, department, has_shift from users where id = ${id}`
+  const [row] = await sql<UserRow[]>`select ${sql.unsafe(USER_COLS)} from users where id = ${id}`
   return row ? toUser(row) : null
+}
+
+export class PhoneTakenError extends Error {}
+
+const isUniqueViolation = (e: unknown) => (e as { code?: string })?.code === "23505"
+
+export async function createUser(u: {
+  id: string
+  name: string
+  phone: string
+  pinHash: string
+  department: string
+  hasShift: boolean
+}) {
+  const sql = await db()
+  try {
+    const [row] = await sql<UserRow[]>`
+      insert into users (id, name, phone, pin_hash, department, has_shift)
+      values (${u.id}, ${u.name}, ${u.phone}, ${u.pinHash}, ${u.department}, ${u.hasShift})
+      returning ${sql.unsafe(USER_COLS)}`
+    return toUser(row)
+  } catch (e) {
+    if (isUniqueViolation(e)) throw new PhoneTakenError()
+    throw e
+  }
+}
+
+export async function updateUserSettings(
+  id: string,
+  data: { name: string; department: string; hasShift: boolean; phone: string | null }
+) {
+  const sql = await db()
+  try {
+    const [row] = await sql<UserRow[]>`
+      update users set name = ${data.name}, department = ${data.department}, has_shift = ${data.hasShift},
+        phone = ${data.phone}
+      where id = ${id}
+      returning ${sql.unsafe(USER_COLS)}`
+    return row ? toUser(row) : null
+  } catch (e) {
+    if (isUniqueViolation(e)) throw new PhoneTakenError()
+    throw e
+  }
+}
+
+/** Ganti PIN, buka kunci, dan keluarkan semua sesi lama user. */
+export async function setUserPin(id: string, pinHash: string, opts: { keepSessionHash?: string } = {}) {
+  const sql = await db()
+  const rows = await sql`
+    update users set pin_hash = ${pinHash}, failed_attempts = 0, locked_until = null where id = ${id} returning id`
+  if (rows.length === 0) return false
+  await sql`delete from sessions where user_id = ${id} and token_hash <> ${opts.keepSessionHash ?? ""}`
+  return true
+}
+
+export async function getLoginInfo(phone: string) {
+  const sql = await db()
+  const [row] = await sql<{ id: string; pin_hash: string | null; failed_attempts: number; locked_until: Date | null }[]>`
+    select id, pin_hash, failed_attempts, locked_until from users where phone = ${phone}`
+  return row ?? null
+}
+
+export async function getPinHash(id: string) {
+  const sql = await db()
+  const [row] = await sql<{ pin_hash: string | null }[]>`select pin_hash from users where id = ${id}`
+  return row?.pin_hash ?? null
+}
+
+/** Catat PIN salah; kunci akun sementara setelah beberapa kali gagal. */
+export async function recordLoginFailure(id: string, maxAttempts: number, lockMinutes: number) {
+  const sql = await db()
+  await sql`
+    update users set
+      failed_attempts = case when failed_attempts + 1 >= ${maxAttempts} then 0 else failed_attempts + 1 end,
+      locked_until = case when failed_attempts + 1 >= ${maxAttempts}
+        then now() + make_interval(mins => ${lockMinutes}) else locked_until end
+    where id = ${id}`
+}
+
+export async function resetLoginFailures(id: string) {
+  const sql = await db()
+  await sql`update users set failed_attempts = 0, locked_until = null where id = ${id}`
+}
+
+export async function createSession(tokenHash: string, userId: string, expires: Date) {
+  const sql = await db()
+  await sql`delete from sessions where expires_at < now()`
+  await sql`insert into sessions (token_hash, user_id, expires_at) values (${tokenHash}, ${userId}, ${expires})`
+}
+
+export async function getSessionUser(tokenHash: string) {
+  const sql = await db()
+  const [row] = await sql<UserRow[]>`
+    select u.id, u.name, u.created_at, u.department, u.has_shift, u.phone, (u.pin_hash is not null) as has_pin
+    from sessions s join users u on u.id = s.user_id
+    where s.token_hash = ${tokenHash} and s.expires_at > now()`
+  return row ? toUser(row) : null
+}
+
+export async function deleteSession(tokenHash: string) {
+  const sql = await db()
+  await sql`delete from sessions where token_hash = ${tokenHash}`
+}
+
+/** Hapus user beserta semua datanya. Mengembalikan key file yang perlu dihapus dari storage. */
+export async function deleteUser(id: string) {
+  const sql = await db()
+  const photos = await sql<{ photo: string }[]>`select photo from attendance where user_id = ${id}`
+  const files = await sql<{ attachment: string }[]>`
+    select attachment from leave_requests where user_id = ${id} and attachment is not null`
+  const rows = await sql`delete from users where id = ${id} returning id`
+  if (rows.length === 0) return null
+  return [...photos.map((p) => `photos/${p.photo}`), ...files.map((f) => `leave/${f.attachment}`)]
+}
+
+export async function getPhotoOwner(photo: string) {
+  const sql = await db()
+  const [row] = await sql<{ user_id: string }[]>`select user_id from attendance where photo = ${photo}`
+  return row?.user_id ?? null
 }
 
 const attendanceSelect = (sql: postgres.Sql) => sql`
@@ -176,11 +310,11 @@ export async function insertAttendance(a: Omit<Attendance, "userName" | "created
 export async function listUsersWithStats() {
   const sql = await db()
   const rows = await sql<(UserRow & { total: number; last_at: Date | null })[]>`
-    select u.id, u.name, u.created_at, u.department, u.has_shift,
+    select u.id, u.name, u.created_at, u.department, u.has_shift, u.phone, (u.pin_hash is not null) as has_pin,
            count(a.id)::int as total, max(a.created_at) as last_at
     from users u left join attendance a on a.user_id = u.id
     group by u.id
-    order by u.created_at`
+    order by u.name`
   return rows.map((r) => ({ ...toUser(r), total: r.total, lastAt: r.last_at?.toISOString() ?? null }))
 }
 
@@ -320,15 +454,6 @@ export async function deleteOverride(userId: string, date: string) {
 }
 
 // ---------- Pengaturan user, shift, remark jadwal ----------
-
-export async function updateUserSettings(id: string, data: { name: string; department: string; hasShift: boolean }) {
-  const sql = await db()
-  const [row] = await sql<UserRow[]>`
-    update users set name = ${data.name}, department = ${data.department}, has_shift = ${data.hasShift}
-    where id = ${id}
-    returning id, name, created_at, department, has_shift`
-  return row ? toUser(row) : null
-}
 
 export async function getShifts(): Promise<ShiftDef[]> {
   const sql = await db()

@@ -1,5 +1,9 @@
+import { isAdmin } from "@/lib/admin-auth"
+import { currentUser } from "@/lib/user-auth"
+
 // Proxy reverse-geocoding ke Nominatim (OpenStreetMap).
 export async function GET(req: Request) {
+  if (!(await isAdmin()) && !(await currentUser())) return new Response("Unauthorized", { status: 401 })
   const sp = new URL(req.url).searchParams
   const lat = Number(sp.get("lat"))
   const lng = Number(sp.get("lng"))

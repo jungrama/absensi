@@ -35,13 +35,13 @@ export function leaveRange(l: Pick<LeaveRequest, "startDate" | "endDate">) {
   return `${range} (${days} hari)`
 }
 
-export function attachmentUrl(l: LeaveRequest, userId?: string) {
-  return `/api/leave/${l.id}/file${userId ? `?userId=${encodeURIComponent(userId)}` : ""}`
+export function attachmentUrl(l: LeaveRequest) {
+  return `/api/leave/${l.id}/file`
 }
 
-export function AttachmentPreview({ leave, userId, className }: { leave: LeaveRequest; userId?: string; className?: string }) {
+export function AttachmentPreview({ leave, className }: { leave: LeaveRequest; className?: string }) {
   if (!leave.attachment) return <p className="text-sm text-muted-foreground">Tidak ada lampiran.</p>
-  const url = attachmentUrl(leave, userId)
+  const url = attachmentUrl(leave)
   const isImage = leave.attachmentType?.startsWith("image/") && !leave.attachmentType.includes("hei")
   return isImage ? (
     <a href={url} target="_blank" rel="noreferrer">

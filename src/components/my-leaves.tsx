@@ -2,74 +2,87 @@
 
 import { useState } from "react"
 import { toast } from "sonner"
-import { Paperclip } from "lucide-react"
+import { ChevronRight, Paperclip } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
+import { Spinner } from "@/components/ui/spinner"
+import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { AttachmentPreview, LeaveStatusBadge, LeaveTypeBadge, leaveRange } from "@/components/leave-shared"
+import { useSession } from "@/lib/session"
 import type { LeaveRequest } from "@/lib/types"
 
-export function MyLeaves({ items, userId, onChanged }: { items: LeaveRequest[]; userId: string; onChanged: () => void }) {
+export function MyLeaves({ items }: { items: LeaveRequest[] }) {
+  const { reloadLeaves } = useSession()
   const [selected, setSelected] = useState<LeaveRequest | null>(null)
   const [cancelling, setCancelling] = useState(false)
 
-  if (items.length === 0) {
-    return <p className="py-4 text-center text-sm text-muted-foreground">Belum ada pengajuan.</p>
-  }
-
   async function cancel(l: LeaveRequest) {
     setCancelling(true)
-    const res = await fetch(`/api/leave/${l.id}?userId=${encodeURIComponent(userId)}`, { method: "DELETE" })
+    const res = await fetch(`/api/leave/${l.id}`, { method: "DELETE" })
     setCancelling(false)
     if (!res.ok) return toast.error((await res.json()).error ?? "Gagal membatalkan")
     toast.success("Pengajuan dibatalkan")
     setSelected(null)
-    onChanged()
+    reloadLeaves()
   }
 
   return (
     <>
-      <ul className="divide-y">
+      <ItemGroup className="gap-2">
         {items.map((l) => (
-          <li key={l.id}>
-            <button onClick={() => setSelected(l)} className="w-full space-y-1 py-3 text-left hover:bg-muted/50">
-              <div className="flex flex-wrap items-center gap-2">
+          <Item key={l.id} variant="outline" className="bg-card" render={<button onClick={() => setSelected(l)} />}>
+            <ItemContent className="min-w-0">
+              <ItemTitle className="flex-wrap gap-1.5">
                 <LeaveTypeBadge type={l.type} />
                 <LeaveStatusBadge status={l.status} />
-                <span className="text-xs text-muted-foreground">{leaveRange(l)}</span>
-                {l.attachment && <Paperclip className="size-3 text-muted-foreground" />}
-              </div>
-              <p className="line-clamp-1 text-sm">{l.reason}</p>
-              {l.adminNote && <p className="text-xs text-muted-foreground">Catatan admin: {l.adminNote}</p>}
-            </button>
-          </li>
+                {l.attachment && <Paperclip className="size-3.5 text-muted-foreground" />}
+              </ItemTitle>
+              <p className="text-sm font-medium">{leaveRange(l)}</p>
+              <ItemDescription className="line-clamp-1">{l.reason}</ItemDescription>
+              {l.adminNote && (
+                <ItemDescription className="line-clamp-1 text-xs">Catatan admin: {l.adminNote}</ItemDescription>
+              )}
+            </ItemContent>
+            <ChevronRight className="size-4 text-muted-foreground" />
+          </Item>
         ))}
-      </ul>
-      <Dialog open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
-        <DialogContent>
-          {selected && (
-            <>
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <LeaveTypeBadge type={selected.type} /> <LeaveStatusBadge status={selected.status} />
-                </DialogTitle>
-                <DialogDescription>{leaveRange(selected)}</DialogDescription>
-              </DialogHeader>
-              <div className="space-y-3 text-sm">
-                <p className="whitespace-pre-wrap">{selected.reason}</p>
-                <AttachmentPreview leave={selected} userId={userId} />
-                {selected.adminNote && (
-                  <p className="rounded-md bg-muted px-3 py-2 text-xs">Catatan admin: {selected.adminNote}</p>
-                )}
-                {selected.status === "pending" && (
-                  <Button variant="destructive" className="w-full" disabled={cancelling} onClick={() => cancel(selected)}>
-                    Batalkan pengajuan
-                  </Button>
-                )}
+      </ItemGroup>
+
+      <ResponsiveDialog
+        open={!!selected}
+        onOpenChange={(o) => !o && setSelected(null)}
+        title={
+          selected && (
+            <span className="flex items-center gap-2">
+              <LeaveTypeBadge type={selected.type} /> <LeaveStatusBadge status={selected.status} />
+            </span>
+          )
+        }
+        description={selected && leaveRange(selected)}
+        footer={
+          selected?.status === "pending" && (
+            <Button variant="destructive" className="w-full" disabled={cancelling} onClick={() => cancel(selected)}>
+              {cancelling && <Spinner />} Batalkan pengajuan
+            </Button>
+          )
+        }
+      >
+        {selected && (
+          <div className="space-y-4 text-sm">
+            <div>
+              <p className="mb-1 text-xs font-medium text-muted-foreground">Alasan</p>
+              <p className="whitespace-pre-wrap">{selected.reason}</p>
+            </div>
+            <AttachmentPreview leave={selected} />
+            {selected.adminNote && (
+              <div className="rounded-lg bg-muted px-3 py-2">
+                <p className="text-xs font-medium text-muted-foreground">Catatan admin</p>
+                <p>{selected.adminNote}</p>
               </div>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+            )}
+          </div>
+        )}
+      </ResponsiveDialog>
     </>
   )
 }
