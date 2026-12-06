@@ -2,15 +2,17 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
-import { Camera, Loader2, Pencil } from "lucide-react"
+import { Camera, FileHeart, Loader2, Pencil } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { CameraCapture } from "@/components/camera-capture"
 import { AttendanceList } from "@/components/attendance-list"
+import { LeaveFormDialog } from "@/components/leave-form"
+import { MyLeaves } from "@/components/my-leaves"
 import { registerUser, saveLocalUser, useLocalUser, type LocalUser } from "@/lib/local-user"
-import type { Attendance } from "@/lib/types"
+import type { Attendance, LeaveRequest } from "@/lib/types"
 
 function NameForm({ initial, onDone }: { initial?: LocalUser; onDone?: () => void }) {
   const [name, setName] = useState(initial?.name ?? "")
@@ -51,6 +53,9 @@ function Dashboard({ user }: { user: LocalUser }) {
   const [camera, setCamera] = useState(false)
   const [editing, setEditing] = useState(false)
 
+  const [leaves, setLeaves] = useState<LeaveRequest[] | null>(null)
+  const [leaveOpen, setLeaveOpen] = useState(false)
+
   const load = useCallback(
     () =>
       fetch(`/api/attendance?userId=${encodeURIComponent(user.id)}`)
@@ -60,10 +65,21 @@ function Dashboard({ user }: { user: LocalUser }) {
     [user.id]
   )
 
+  const loadLeaves = useCallback(
+    () =>
+      fetch(`/api/leave?userId=${encodeURIComponent(user.id)}`)
+        .then((res) => res.json())
+        .then((data) => setLeaves(data.items ?? []))
+        .catch(() => toast.error("Gagal memuat pengajuan")),
+    [user.id]
+  )
+
   useEffect(() => {
     // Pastikan user terdaftar di server (mis. kalau data server di-reset), lalu muat rekap.
-    registerUser(user).catch(() => {}).then(load)
-  }, [user, load])
+    registerUser(user)
+      .catch(() => {})
+      .then(() => Promise.all([load(), loadLeaves()]))
+  }, [user, load, loadLeaves])
 
   return (
     <div className="space-y-4">
@@ -82,8 +98,27 @@ function Dashboard({ user }: { user: LocalUser }) {
           <Button size="lg" className="h-12 w-full text-base" onClick={() => setCamera(true)}>
             <Camera /> Mulai Absen
           </Button>
+          <Button size="lg" variant="outline" className="h-11 w-full" onClick={() => setLeaveOpen(true)}>
+            <FileHeart /> Ajukan Izin / Sakit
+          </Button>
         </CardContent>
       </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Pengajuan Izin / Sakit</CardTitle>
+          <CardDescription>{leaves ? `${leaves.length} pengajuan` : "Memuat…"}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {leaves ? (
+            <MyLeaves items={leaves} userId={user.id} onChanged={loadLeaves} />
+          ) : (
+            <Loader2 className="mx-auto my-4 animate-spin text-muted-foreground" />
+          )}
+        </CardContent>
+      </Card>
+
+      <LeaveFormDialog user={user} open={leaveOpen} onOpenChange={setLeaveOpen} onSaved={loadLeaves} />
 
       <Card>
         <CardHeader>

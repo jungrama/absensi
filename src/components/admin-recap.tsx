@@ -16,14 +16,36 @@ import {
   datesBetween,
   isSunday,
   periodLabel,
+  STATUS_LABEL,
   weekdayLabel,
+  type RecapCell,
 } from "@/lib/recap"
-import type { Attendance, User } from "@/lib/types"
+import type { Attendance, LeaveRequest, RecapOverride, User } from "@/lib/types"
+import { EditCellDialog, type EditTarget } from "@/components/edit-cell-dialog"
 import { cn } from "@/lib/utils"
 
 const MAX_DAYS = 62
 
-export function AdminRecap({ users, attendance }: { users: User[]; attendance: Attendance[] }) {
+const STATUS_CLASS: Record<Exclude<RecapCell["status"], "hadir">, string> = {
+  off: "text-red-600",
+  izin: "bg-amber-100 font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200",
+  sakit: "bg-sky-100 font-semibold text-sky-800 dark:bg-sky-900/40 dark:text-sky-200",
+}
+
+export function AdminRecap({
+  users,
+  attendance,
+  leaves,
+  overrides,
+  onChanged,
+}: {
+  users: User[]
+  attendance: Attendance[]
+  leaves: LeaveRequest[]
+  overrides: RecapOverride[]
+  onChanged: () => void
+}) {
+  const [editing, setEditing] = useState<EditTarget | null>(null)
   const [range, setRange] = useState(() => currentWeek())
   const [title, setTitle] = useState("Presensi")
   const [query, setQuery] = useState("")
@@ -35,8 +57,8 @@ export function AdminRecap({ users, attendance }: { users: User[]; attendance: A
     if (!valid) return null
     const q = query.trim().toLowerCase()
     const filteredUsers = q ? users.filter((u) => u.name.toLowerCase().includes(q)) : users
-    return buildRecap(filteredUsers, attendance, range.start, range.end)
-  }, [users, attendance, range, query, valid])
+    return buildRecap(filteredUsers, attendance, range.start, range.end, { leaves, overrides })
+  }, [users, attendance, leaves, overrides, range, query, valid])
 
   const shift = (days: number) => setRange((r) => ({ start: addDays(r.start, days), end: addDays(r.end, days) }))
   const span = datesBetween(range.start, range.end).length
@@ -182,19 +204,32 @@ export function AdminRecap({ users, attendance }: { users: User[]; attendance: A
                     <td className="sticky left-10 z-10 border bg-background px-2 whitespace-nowrap">{row.name}</td>
                     {recap.dates.flatMap((d) => {
                       const cell = row.cells[d]
-                      if (!cell?.in && !cell?.out) {
+                      const open = () => setEditing({ userId: row.userId, name: row.name, date: d, cell })
+                      const base = cn(
+                        "relative cursor-pointer border px-3 py-1 text-center tabular-nums hover:outline-2 hover:-outline-offset-2 hover:outline-primary",
+                        cell.edited && "italic"
+                      )
+                      const title = cell.edited
+                        ? `Dikoreksi admin${cell.note ? `: ${cell.note}` : ""} — klik untuk edit`
+                        : "Klik untuk edit"
+                      const mark = cell.edited && (
+                        <span className="absolute top-0 right-0 size-0 border-t-[7px] border-l-[7px] border-t-violet-500 border-l-transparent" />
+                      )
+                      if (cell.status !== "hadir") {
                         return [
-                          <td key={d} colSpan={2} className="border px-2 py-1 text-center text-red-600">
-                            OFF
+                          <td key={d} colSpan={2} title={title} onClick={open} className={cn(base, STATUS_CLASS[cell.status])}>
+                            {STATUS_LABEL[cell.status]}
+                            {mark}
                           </td>,
                         ]
                       }
                       return [
-                        <td key={d + "in"} className="border px-3 py-1 text-center tabular-nums">
+                        <td key={d + "in"} title={title} onClick={open} className={base}>
                           {cell.in ?? ""}
                         </td>,
-                        <td key={d + "out"} className="border px-3 py-1 text-center tabular-nums">
+                        <td key={d + "out"} title={title} onClick={open} className={base}>
                           {cell.out ?? ""}
+                          {mark}
                         </td>,
                       ]
                     })}
@@ -203,12 +238,26 @@ export function AdminRecap({ users, attendance }: { users: User[]; attendance: A
               </tbody>
             </table>
           </div>
-          <p className="mt-2 text-xs text-muted-foreground">
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <span>Klik sel untuk mengedit.</span>
+            <span className="flex items-center gap-1">
+              <span className="inline-block size-3 rounded-sm bg-amber-100 ring-1 ring-amber-300" /> Izin
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="inline-block size-3 rounded-sm bg-sky-100 ring-1 ring-sky-300" /> Sakit
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="inline-block size-0 border-t-[7px] border-l-[7px] border-t-violet-500 border-l-transparent" />
+              Dikoreksi admin
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
             Check in = absen masuk pertama di hari itu. Check out = absen pulang terakhir; untuk shift malam, pulang
-            ≤ 20 jam setelah masuk dicatat di tanggal masuk.
+            ≤ 20 jam setelah masuk dicatat di tanggal masuk. Izin/sakit tampil kalau pengajuannya disetujui.
           </p>
         </CardContent>
       )}
+      <EditCellDialog target={editing} onClose={() => setEditing(null)} onSaved={onChanged} />
     </Card>
   )
 }

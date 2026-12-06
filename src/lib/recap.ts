@@ -1,15 +1,21 @@
-import type { Attendance, User } from "./types"
+import type { Attendance, DayStatus, LeaveRequest, RecapOverride, User } from "./types"
 
 export interface RecapCell {
+  status: DayStatus
   in?: string
   out?: string
+  /** true kalau sel ini hasil koreksi manual admin */
+  edited?: boolean
+  note?: string
+  /** nilai otomatis (sebelum koreksi admin), untuk ditampilkan saat edit */
+  auto: { status: DayStatus; in?: string; out?: string }
 }
 
 export interface RecapRow {
   no: number
   userId: string
   name: string
-  cells: Record<string, RecapCell> // key: YYYY-MM-DD
+  cells: Record<string, RecapCell> // key: YYYY-MM-DD, selalu terisi untuk setiap tanggal di periode
 }
 
 export interface Recap {
@@ -77,41 +83,78 @@ export function periodLabel(start: string, end: string) {
   return `PERIODE ${label}`
 }
 
-export function buildRecap(users: User[], attendance: Attendance[], start: string, end: string): Recap {
+export function buildRecap(
+  users: User[],
+  attendance: Attendance[],
+  start: string,
+  end: string,
+  extra: { leaves?: LeaveRequest[]; overrides?: RecapOverride[] } = {}
+): Recap {
   const dates = datesBetween(start, end)
-  const byUser = new Map<string, Attendance[]>()
-  for (const a of attendance) {
-    const list = byUser.get(a.userId) ?? []
-    list.push(a)
-    byUser.set(a.userId, list)
+  const group = <T extends { userId: string }>(items: T[]) => {
+    const map = new Map<string, T[]>()
+    for (const it of items) map.set(it.userId, [...(map.get(it.userId) ?? []), it])
+    return map
   }
+  const attendanceByUser = group(attendance)
+  const leavesByUser = group((extra.leaves ?? []).filter((l) => l.status === "approved"))
+  const overrideMap = new Map((extra.overrides ?? []).map((o) => [`${o.userId}|${o.date}`, o]))
 
   const rows = [...users]
     .sort((a, b) => a.name.localeCompare(b.name, "id"))
     .map((u, i): RecapRow => {
-      const cells: Record<string, RecapCell> = {}
-      const events = (byUser.get(u.id) ?? []).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      // 1) jam dari absen asli
+      const times: Record<string, { in?: string; out?: string }> = {}
+      const events = [...(attendanceByUser.get(u.id) ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       let lastIn: { day: string; at: number } | null = null
-
       for (const ev of events) {
         const at = new Date(ev.createdAt)
         if (ev.type === "masuk") {
           const day = dateKey(at)
-          const cell = (cells[day] ??= {})
-          cell.in ??= timeLabel(at) // pakai check-in pertama di hari itu
+          const t = (times[day] ??= {})
+          t.in ??= timeLabel(at) // pakai check-in pertama di hari itu
           lastIn = { day, at: at.getTime() }
         } else {
           const day =
             lastIn && at.getTime() - lastIn.at <= MAX_SHIFT_MS && at.getTime() >= lastIn.at
               ? lastIn.day
               : dateKey(at)
-          ;(cells[day] ??= {}).out = timeLabel(at) // pakai check-out terakhir
+          ;(times[day] ??= {}).out = timeLabel(at) // pakai check-out terakhir
         }
+      }
+
+      const leaves = leavesByUser.get(u.id) ?? []
+      const cells: Record<string, RecapCell> = {}
+      for (const d of dates) {
+        // 2) status otomatis: hadir > izin/sakit yang disetujui > off
+        const t = times[d]
+        const leave = leaves.find((l) => l.startDate <= d && d <= l.endDate)
+        const auto: RecapCell["auto"] =
+          t && (t.in || t.out) ? { status: "hadir", ...t } : leave ? { status: leave.type } : { status: "off" }
+        // 3) koreksi admin menimpa semuanya
+        const o = overrideMap.get(`${u.id}|${d}`)
+        cells[d] = o
+          ? {
+              status: o.status,
+              in: o.checkIn ?? undefined,
+              out: o.checkOut ?? undefined,
+              edited: true,
+              note: o.note || undefined,
+              auto,
+            }
+          : { ...auto, auto }
       }
       return { no: i + 1, userId: u.id, name: u.name, cells }
     })
 
   return { dates, rows }
+}
+
+export const STATUS_LABEL: Record<DayStatus, string> = {
+  hadir: "Hadir",
+  off: "OFF",
+  izin: "IZIN",
+  sakit: "SAKIT",
 }
 
 /** Senin minggu berjalan s/d Minggu. */

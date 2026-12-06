@@ -13,11 +13,18 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PhotoDialog, TypeBadge } from "@/components/attendance-list"
 import { AdminRecap } from "@/components/admin-recap"
+import { AdminLeaves } from "@/components/admin-leaves"
 import { formatDateTime, osmLink } from "@/lib/format"
-import type { Attendance, User } from "@/lib/types"
+import type { Attendance, LeaveRequest, RecapOverride, User } from "@/lib/types"
 
 type AdminUser = User & { total: number; lastAt: string | null }
-type Data = { users: AdminUser[]; attendance: Attendance[]; todayCount: number }
+type Data = {
+  users: AdminUser[]
+  attendance: Attendance[]
+  leaves: LeaveRequest[]
+  overrides: RecapOverride[]
+  todayCount: number
+}
 
 function LoginForm({ onLogin }: { onLogin: () => void }) {
   const [password, setPassword] = useState("")
@@ -98,6 +105,7 @@ export default function AdminPage() {
   )
 
   const todayCount = data?.todayCount ?? 0
+  const pendingCount = data?.leaves.filter((l) => l.status === "pending").length ?? 0
 
   async function logout() {
     await fetch("/api/admin/logout", { method: "POST" })
@@ -147,12 +155,30 @@ export default function AdminPage() {
       <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
         <TabsList>
           <TabsTrigger value="recap">Rekap</TabsTrigger>
+          <TabsTrigger value="leaves">
+            Izin/Sakit
+            {pendingCount > 0 && (
+              <span className="ml-1 rounded-full bg-red-600 px-1.5 text-[10px] leading-4 font-semibold text-white">
+                {pendingCount}
+              </span>
+            )}
+          </TabsTrigger>
           <TabsTrigger value="users">Pengguna</TabsTrigger>
           <TabsTrigger value="attendance">Semua Absensi</TabsTrigger>
         </TabsList>
 
         <TabsContent value="recap">
-          <AdminRecap users={data?.users ?? []} attendance={data?.attendance ?? []} />
+          <AdminRecap
+            users={data?.users ?? []}
+            attendance={data?.attendance ?? []}
+            leaves={data?.leaves ?? []}
+            overrides={data?.overrides ?? []}
+            onChanged={fetchData}
+          />
+        </TabsContent>
+
+        <TabsContent value="leaves">
+          <AdminLeaves leaves={data?.leaves ?? []} onChanged={fetchData} />
         </TabsContent>
 
         <TabsContent value="users">

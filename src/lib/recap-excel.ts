@@ -1,8 +1,13 @@
-import { dateHeader, isSunday, periodLabel, type Recap } from "./recap"
+import { dateHeader, isSunday, periodLabel, STATUS_LABEL, type Recap } from "./recap"
 
 const RED = "FFFF0000"
 const BLUE = "FF4A86E8"
 const WHITE = "FFFFFFFF"
+const STATUS_STYLE = {
+  off: { font: RED, fill: null },
+  izin: { font: "FF7F6000", fill: "FFFFF2CC" },
+  sakit: { font: "FF1C4587", fill: "FFCFE2F3" },
+} as const
 
 /** Buat file .xlsx dengan format rekap ala spreadsheet presensi, lalu download. */
 export async function exportRecapExcel(recap: Recap, opts: { title: string; start: string; end: string }) {
@@ -75,13 +80,22 @@ export async function exportRecapExcel(recap: Recap, opts: { title: string; star
     recap.dates.forEach((d, i) => {
       const col = 3 + i * 2
       const cell = row.cells[d]
-      if (!cell?.in && !cell?.out) {
+      const first = ws.getCell(excelRow, col)
+      if (cell.status !== "hadir") {
+        const style = STATUS_STYLE[cell.status]
         ws.mergeCells(excelRow, col, excelRow, col + 1)
-        Object.assign(ws.getCell(excelRow, col), { value: "OFF", alignment: center, font: { color: { argb: RED } }, border })
-        return
+        Object.assign(first, {
+          value: STATUS_LABEL[cell.status],
+          alignment: center,
+          font: { bold: cell.status !== "off", color: { argb: style.font } },
+          border,
+          ...(style.fill ? { fill: fill(style.fill) } : {}),
+        })
+      } else {
+        Object.assign(first, { value: cell.in ?? "", alignment: center, border })
+        Object.assign(ws.getCell(excelRow, col + 1), { value: cell.out ?? "", alignment: center, border })
       }
-      Object.assign(ws.getCell(excelRow, col), { value: cell.in ?? "", alignment: center, border })
-      Object.assign(ws.getCell(excelRow, col + 1), { value: cell.out ?? "", alignment: center, border })
+      if (cell.edited) first.note = `Dikoreksi admin${cell.note ? `: ${cell.note}` : ""}`
     })
   })
 
