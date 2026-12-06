@@ -16,6 +16,10 @@ interface Position {
   accuracy: number | null
 }
 
+function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))])
+}
+
 function distanceM(a: Position, b: Position) {
   const R = 6371000
   const toRad = (d: number) => (d * Math.PI) / 180
@@ -94,20 +98,28 @@ export function CameraCapture({
     return () => navigator.geolocation.clearWatch(id)
   }, [geoSupported])
 
-  // Alamat + peta: update kalau berpindah > 25 m
+  // Alamat + peta: update kalau berpindah > 25 m.
+  // GPS di HP mengirim posisi baru tiap beberapa detik, jadi request TIDAK dibatalkan saat pos berubah;
+  // hasil hanya diabaikan kalau sudah ada request yang lebih baru.
+  const geoRequest = useRef(0)
   useEffect(() => {
     if (!pos) return
     if (lastGeocoded.current && distanceM(lastGeocoded.current, pos) < 25) return
     lastGeocoded.current = pos
-    let cancelled = false
+    const id = ++geoRequest.current
     fetch(`/api/geocode?lat=${pos.lat}&lng=${pos.lng}`)
       .then((r) => r.json())
-      .then((d: { address?: string }) => !cancelled && setAddress(d.address ?? ""))
-      .catch(() => {})
-    renderMap(pos.lat, pos.lng).then((c) => !cancelled && setMap(c))
-    return () => {
-      cancelled = true
-    }
+      .then((d: { address?: string }) => {
+        if (geoRequest.current !== id) return
+        if (d.address) setAddress(d.address)
+        else lastGeocoded.current = null // gagal → coba lagi di update posisi berikutnya
+      })
+      .catch(() => {
+        if (geoRequest.current === id) lastGeocoded.current = null
+      })
+    renderMap(pos.lat, pos.lng).then((c) => {
+      if (geoRequest.current === id) setMap(c)
+    })
   }, [pos])
 
   // Jam
@@ -125,12 +137,35 @@ export function CameraCapture({
     if (!video || !pos || !video.videoWidth) return
     setBusy(true)
     try {
+      // Kalau alamat/peta belum siap, ambil dulu (maks ~6 detik) supaya stempel lengkap.
+      const [addr, mapCanvas] = await Promise.all([
+        address ||
+          withTimeout(
+            fetch(`/api/geocode?lat=${pos.lat}&lng=${pos.lng}`)
+              .then((r) => r.json())
+              .then((d: { address?: string }) => d.address ?? ""),
+            6000,
+            ""
+          ),
+        map ?? withTimeout(renderMap(pos.lat, pos.lng), 6000, null),
+      ])
+      if (addr && !address) setAddress(addr)
+      if (mapCanvas && !map) setMap(mapCanvas)
       const blob = await captureWithStamp(
         video,
-        { name: user.name, type, lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy, address, time: new Date(), map },
+        {
+          name: user.name,
+          type,
+          lat: pos.lat,
+          lng: pos.lng,
+          accuracy: pos.accuracy,
+          address: addr,
+          time: new Date(),
+          map: mapCanvas,
+        },
         facing === "user"
       )
-      setShot({ blob, url: URL.createObjectURL(blob), pos, address })
+      setShot({ blob, url: URL.createObjectURL(blob), pos, address: addr })
     } catch (e) {
       toast.error((e as Error).message)
     } finally {
